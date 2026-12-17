@@ -122,7 +122,7 @@ h2{font-weight:700;margin:20px 4px 8px;color:var(--muted);letter-spacing:.5px;fo
 .rpe-bar button.on{opacity:1;transform:scaleY(1.2);color:#fff;box-shadow:0 0 0 2px #fff inset}
 .rpe-bar.sm button{height:38px;font-size:13px}
 .rpe-rir{display:flex;gap:4px;margin-top:5px}.rpe-rir span{flex:1;text-align:center;font-size:10.5px;color:var(--muted);line-height:1.2}
-.rpe-desc{min-height:92px;margin-top:4px}
+.rpe-desc{min-height:56px;margin-top:4px}
 .rpe-desc .t{font-size:20px;font-weight:800}
 .rpe-desc .code{font-size:12px;font-weight:700;padding:2px 7px;border-radius:6px;background:var(--card2);color:var(--muted);margin-left:6px;vertical-align:3px}
 .rpe-desc .d{color:var(--muted);font-size:14px;margin-top:4px;line-height:1.45}
@@ -130,7 +130,7 @@ h2{font-weight:700;margin:20px 4px 8px;color:var(--muted);letter-spacing:.5px;fo
 /* 組數：黃圈 = 等緊做、綠圈 = 做緊、綠底 = 做完
    圈用 SVG（r=25，圓周 157.1）：外層轉（有速度曲線）、條弧長短會變；全部跟同一條時間線，重畫都唔會跳 */
 #setsCard{position:relative}
-.sets{display:flex;flex-wrap:wrap;gap:18px;justify-content:center;margin:20px 0 10px}
+.sets{display:grid;grid-template-columns:repeat(var(--per,5),42px);gap:18px;justify-content:center;margin:20px 0 10px}
 .sets button{position:relative;width:42px;height:42px;border-radius:50%;background:var(--card2);font-weight:800;color:var(--muted);font-size:16px;text-align:center;-webkit-tap-highlight-color:transparent}
 .sets .n{position:relative;z-index:1;display:inline-block}
 .sets .rw{position:absolute;left:-7px;top:-7px;width:56px;height:56px;pointer-events:none;transition:transform .32s cubic-bezier(.3,1.6,.5,1),opacity .28s}
@@ -394,7 +394,7 @@ body.flash2{animation:flash2 .7s ease 1}
 <div id="toast" class="toast"></div>
 <script>
 /* ====================== 常數 ====================== */
-const APP_VER='v7.3';
+const APP_VER='v7.6';
 const LS_PREFS='gymlog_prefs_v1';
 const LS='gymlog_v2', LS_SESSION='gymlog_session_v2', LS_SYNC='gymlog_sync_v1';
 const DAYS=['日','一','二','三','四','五','六'];
@@ -442,7 +442,8 @@ const RPE=[null,
    · margin ≥ 1，而且比上次多咗 ≥ 2 下（例如 7→5）→ 即刻加
      （舊版 8→6 都即刻加；6 = 冇餘力，加完大機會做唔齊，所以改咗）
    加幾多：用 e1RM 計出「目標次數 + 1 下餘力」嘅重量，上身最多 +7.5%、腿 +10%，最少一格
-   跳格檢查：預計加完會差多過 jumpTol 下（預設 1.5）先夠目標 → 改為先加次數，去到次數上限先跳格
+   「加重量」模式只加重量、次數唔變；「次數＋重量」模式：範圍預設 8–12，去到 12 下仲多做到 2 下 → 加重、次數返 8 下
+   加次數：按估計極限直接跳（留 1 下餘力），唔再次次淨係 +1／+2
    減：
    · 剛加完就差 ≥3 下（難度 ≥8）→ 返返上次
    · 力竭（10）一次；或者連續兩次差 ≥3 下；或者連續三次做唔齊 → 用 e1RM 計返「目標 + 1–2 下餘力」嘅重量（−3% 至 −12%）
@@ -471,6 +472,9 @@ function cfg(){ const c=Object.assign({upN:3,upMax:5,jumpTol:1.5},S&&S.cfg||{});
 function progOf(ex,eq){ if(eq&&eq.kind==='body') return 'reps'; return ['weight','auto','reps'].includes(ex&&ex.prog)?ex.prog:'weight'; }
 function repsOfLog(l,ex){ const r=parseInt(l&&l.reps); return r>0?r:(ex?ex.reps:12); }
 function repsMaxOf(ex){ const m=parseInt(ex.repsMax); return m>ex.reps?Math.min(200,m):Math.min(200,ex.reps+3); }
+// 休息／準備倒數：剩幾多秒開始提示（每個動作可以自己設，預設 10 秒）
+function warnOf(ex){ const n=parseInt(ex&&ex.warn); return n>=3?Math.min(120,n):10; }
+function curWarn(){ return warnOf(W&&W.step&&S.ex[W.step.ex]); }
 // 按總重百分比加／減，再揀砌得到嘅重量；最少郁一格
 function loadStep(ex,eq,w,pct){
   if(!eq||eq.kind==='body'||eq.kind==='missing'||!pct) return w;
@@ -522,6 +526,12 @@ function planFrom(ex,eq,hist,now){
       :instant==='drop'?`由上次${M(lPrev)<0?'做唔齊':'冇餘力'}（${lPrev.rpe}）進步到仲有 ${fm(m0)} 下餘力（${r0}），即刻加`
       :`連續 ${C.upN} 次都仲有 ${need} 下餘力，加`;
     act={t:'up',pct:p!=null?p:Math.min(legs?.10:.075,Math.max(.5,mAvg)*(legs?.035:.02)),dr:mAvg>=3?2:1,why};
+    act.capR=Math.min(...src.map(l=>capOf(l,ex)));
+  } else if(mode==='auto'&&base.reps>repsMaxOf(ex)&&m0>=0){
+    // 次數已經超過範圍（例如舊範圍 12–15 改咗做 8–12）：做得齊就直接加重，次數返返範圍下限
+    if(gap>=21){ res.why=`${gap} 日冇練，先維持多一次`; return res; }
+    E=Eavg([l0]); const p=pctFor(E,1,0.001,legs?.10:.075);
+    act={t:'up',pct:p!=null?p:(legs?.05:.035),dr:1,why:`次數 ${base.reps} 下已經超過範圍（${ex.reps}–${repsMaxOf(ex)} 下）`,capR:capOf(l0,ex)};
   } else {
     res.why=o0<0&&miss===0?`上次最後一組只做咗 ${lrOf(l0,ex)} 下（目標 ${base.reps}），做齊先開始計`
       :miss>0?`${r0===7&&doneOf(l0,ex)>=base.reps?'要借力先做齊':'做唔齊'} ${base.reps} 下（估計差 ${fm(-m0)} 下），維持到做齊先${miss>=2?`；再差多一次就建議減`:''}`
@@ -539,16 +549,19 @@ function planFrom(ex,eq,hist,now){
   const doW=strict=>{ const t=loadStep(ex,eq,base.w,act.pct); if(Math.abs(t-base.w)<1e-9) return false;
     if(act.t==='up'&&strict&&C.jumpTol<50){ const pm=predM(t,base.reps); if(pm!=null&&pm<-C.jumpTol-1e-9){ res.bigJump={w:t,pm}; return false; } }
     res.w=t; return true; };
-  const doR=(lo,hi)=>{ const t=Math.max(lo,Math.min(hi,base.reps+act.dr)); if(t===base.reps) return false; res.reps=t; return true; };
+  const doR=(lo,hi,t0)=>{ const t=Math.max(lo,Math.min(hi,t0!=null?t0:base.reps+act.dr)); if(t===base.reps) return false; res.reps=t; return true; };
+  // 加次數：唔再淨係 +1／+2，按估計極限直接跳（例如目標 40、最後一組做到 60 → 下次約 59）
+  const keep=Math.max(1,need), tgtR=act.t==='up'&&act.capR!=null?Math.max(base.reps+act.dr,Math.floor(act.capR-keep)):null;
+  const capTxt=t=>tgtR!=null&&t>base.reps+act.dr?`（直接加到 ${t} 下，留 ${keep} 下餘力）`:'';
   let ok=false;
   if(act.t==='up'){
-    if(mode==='reps') ok=doR(1,200);
-    else if(mode==='auto'){ if(base.reps<rMax) ok=doR(1,rMax); else if(canW&&doW(false)){ res.reps=rMin; ok=true; act.why+='，次數夠晒，加重再由 '+rMin+' 下做起'; } else ok=doR(1,200); }
-    else { ok=canW&&doW(true);
-      if(!ok&&res.bigJump){
-        const bj=`下一格 ${fmtW(res.bigJump.w)}kg 預計只做到約 ${Math.max(1,Math.round(base.reps+res.bigJump.pm))} 下`;
-        if(base.reps<rMax){ ok=doR(1,rMax); if(ok) act.why+=`（${bj}，跳得太大，先加次數，去到 ${rMax} 下先加重）`; }
-        else if(doW(false)){ res.reps=rMin; ok=true; act.why+=`（次數已經去到 ${rMax} 下，跳格、次數返返 ${rMin} 下做起）`; } }
+    if(mode==='reps'){ ok=doR(1,200,tgtR); if(ok) act.why+=capTxt(res.reps); }
+    else if(mode==='auto'){
+      const capHigh=act.capR!=null&&act.capR>=rMax+keep+1;   // 去到上限仲多做到 2 下（預設）→ 直接加重
+      if(base.reps<rMax&&!capHigh){ ok=doR(1,rMax,tgtR); if(ok) act.why+=capTxt(res.reps); }
+      else if(canW&&doW(false)){ res.reps=rMin; ok=true; act.why+=base.reps>rMax?`，加重、次數返返 ${rMin} 下`:base.reps>=rMax?`，次數去到 ${rMax} 下仲有餘力，加重再由 ${rMin} 下做起`:`，估計做到 ${rMax} 下都仲有 ${keep+1} 下餘力，直接加重再由 ${rMin} 下做起`; }
+      else { ok=doR(1,200,tgtR); if(ok) act.why+='（已經最重，改加次數）'; } }
+    else { ok=canW&&doW(false);   // 加重量模式：只加重量，次數唔變
       if(!ok){ ok=doR(1,200); if(ok) act.why+='（已經最重，改加次數）'; } }
   } else {
     if(mode==='reps') ok=doR(1,200);
@@ -720,6 +733,8 @@ function migrate(d){
     e.sets=Math.min(20,Math.max(1,parseInt(e.sets)||4)); e.reps=Math.min(200,Math.max(1,parseInt(e.reps)||12)); e.rest=Math.min(900,Math.max(0,parseInt(e.rest)>=0?parseInt(e.rest):60));});
   if(d.ex.legraise&&!d.ex.calfraise&&!d.deleted['ex:calfraise']){const e=d.ex.legraise;delete d.ex.legraise;e.id='calfraise';e.name='槓鈴站立提踵';e.en='Standing Barbell Calf Raise';e.mt=Date.now();d.ex.calfraise=e;
     Object.values(d.schedule).forEach(s=>{s.main=s.main.map(x=>x==='legraise'?'calfraise':x);s.extras=s.extras.map(x=>x==='legraise'?'calfraise':x);});d.logs.forEach(l=>{if(l.ex==='legraise')l.ex='calfraise';if(l.id==='seed_legraise')l.id='seed_calfraise';});}
+  Object.values(d.ex).forEach(e=>{ if(e.rr812) return; const m=parseInt(e.repsMax);
+    if(e.prog==='auto'&&e.reps===12&&(!(m>12)||m===15)){ e.reps=8; e.repsMax=12; e.mt=Date.now(); } e.rr812=1; });
   d.v=3; return d;
 }
 
@@ -903,7 +918,7 @@ function calNoteHTML(ex,eq,st,ls){
 }
 function lrRowHTML(ex,st){ const r=st.reps||ex.reps, lr=st.lr>0?st.lr:r, d=lr-r;
   let est=''; if(st.rpe){ const f={reps:r,lr:st.lr>0?st.lr:undefined,rpe:st.rpe}, c=capOf(f,ex), m=c-r; est=` · 估計極限 ≈ <b>${Math.round(c*2)/2}</b> 下（${m>0?'多 '+(Math.round(m*2)/2):m<0?'差 '+(Math.round(-m*2)/2):'啱啱'}${m===0?'好':' 下'}）`; }
-  return `<div class="lr-row"><div><b>最後一組實際做到</b><div class="sub small">目標 ${r} 下${d?`　<b style="color:${d>0?'var(--green)':'var(--red)'}">${d>0?'+':'−'}${Math.abs(d)} 下</b>`:''}${est}</div><div class="sub small" style="margin-top:2px">停喺目標就唔使郁；做多咗先記低</div><button class="badge ${st.am?'green':''}" style="margin-top:6px" onclick="toggleAm()">${st.am?'✓ 今次最後一組做到盡':'🎯 今次最後一組做到盡'}</button></div><span class="ctl"><button onclick="adjLr(-1)" ${lr<=1?'disabled':''}>−</button><b>${lr}</b><button onclick="adjLr(1)" ${lr>=200?'disabled':''}>＋</button></span></div>`; }
+  return `<div class="lr-row"><div><b>最後一組實際做到</b><div class="sub small">目標 ${r} 下${d?`　<b style="color:${d>0?'var(--green)':'var(--red)'}">${d>0?'+':'−'}${Math.abs(d)} 下</b>`:''}${est}</div><button class="badge ${st.am?'green':''}" style="margin-top:6px" onclick="toggleAm()">${st.am?'✓ 今次最後一組做到盡':'🎯 今次最後一組做到盡'}</button></div><span class="ctl"><button onclick="adjLr(-1)" ${lr<=1?'disabled':''}>−</button><b>${lr}</b><button onclick="adjLr(1)" ${lr>=200?'disabled':''}>＋</button></span></div>`; }
 
 /* ---- 組數狀態：等緊（黃圈）→ 做緊（綠圈）→ 做完（綠底）→ 休息 → 下一組 ---- */
 const setsComplete=(st,ex)=>!!st&&!!ex&&(st.sets>=ex.sets||!!st.early);
@@ -997,27 +1012,27 @@ async function earlyFinish(){
   st.early=true; st.doing=false; clearRest(); saveSession(); refreshParts(); allSetsDone('已提早完成，揀返難度 👇');
 }
 /* 休息計時 */
-function startRest(sec){ sec=+sec||0; if(sec<=0){clearRest();return;} timerTotal=sec; timerEnd=Date.now()+sec*1000; prepDone=sec<=12||!P.prep; if(W){W.timerEnd=timerEnd;W.timerTotal=sec;W.prep=prepDone;saveSession();} }
+function startRest(sec){ sec=+sec||0; if(sec<=0){clearRest();return;} timerTotal=sec; timerEnd=Date.now()+sec*1000; prepDone=sec<=curWarn()+2||!P.prep; if(W){W.timerEnd=timerEnd;W.timerTotal=sec;W.prep=prepDone;saveSession();} }
 function clearRest(){ timerEnd=0; timerTotal=0; prepDone=true; restTick=0; if(W){W.timerEnd=0;W.timerTotal=0;W.prep=true;saveSession();} }
 function addRest(sec){ unlockAudio(); if(!timerEnd) return; const rem=Math.max(0,timerEnd-Date.now());
   if(sec<0&&rem+sec*1000<=0){ zeroRest(); return; } // 減到零：當歸零，準備好自己撳開始
-  timerEnd=Date.now()+rem+sec*1000; timerTotal=Math.max(timerTotal+sec,Math.ceil((timerEnd-Date.now())/1000)); if(timerEnd-Date.now()>11000&&P.prep) prepDone=false; if(W){W.timerEnd=timerEnd;W.timerTotal=timerTotal;W.prep=prepDone;saveSession();} paintTimer(); }
+  timerEnd=Date.now()+rem+sec*1000; timerTotal=Math.max(timerTotal+sec,Math.ceil((timerEnd-Date.now())/1000)); if(timerEnd-Date.now()>curWarn()*1000+1000&&P.prep) prepDone=false; if(W){W.timerEnd=timerEnd;W.timerTotal=timerTotal;W.prep=prepDone;saveSession();} paintTimer(); }
 function restartRest(){ unlockAudio(); const ex=W&&W.step&&S.ex[W.step.ex]; if(ex) startRest(ex.rest); refreshParts(); toast('由頭再計'); }
 function zeroRest(){ clearRest(); refreshParts(); toast('已歸零，準備好就開始'); }
 
 /* ---- 動作之間休息頁（預設 5 分鐘，設定可以改／關） ---- */
 const BRK_C=2*Math.PI*104; // 大圈圓周
 function startBreak(sec){ sec=+sec||0; if(!W||!W.step||sec<=0){go('workout');return;}
-  W.brk={end:Date.now()+sec*1000,total:sec,prep:sec<=12||!P.prep,zero:false}; brkState=null; brkTick=0; saveSession(); go('break'); }
+  W.brk={end:Date.now()+sec*1000,total:sec,prep:sec<=curWarn()+2||!P.prep,zero:false}; brkState=null; brkTick=0; saveSession(); go('break'); }
 function endBreak(){ if(W) W.brk=null; brkTick=0; saveSession(); go('workout'); }
-function breakSkip(){ unlockAudio(); endBreak(); }
+function breakSkip(){ unlockAudio(); if(W) W.brk=null; brkTick=0; saveSession(); if(goStart()) toast('第 1 組開始 💪'); }
 function breakAdd(sec){ unlockAudio(); const b=W&&W.brk; if(!b) return;
   if(b.zero){ if(sec<=0) return; b.zero=false; b.end=Date.now()+sec*1000; b.total=sec; }
   else{ const rem=Math.max(0,b.end-Date.now()); if(sec<0&&rem+sec*1000<=0){ breakZero(); return; } b.end=Date.now()+rem+sec*1000; b.total=Math.max(b.total+sec,Math.ceil((b.end-Date.now())/1000)); }
-  if(b.end-Date.now()>11000&&P.prep) b.prep=false; saveSession(); paintBreak(); }
-function breakReset(){ unlockAudio(); const b=W&&W.brk; if(!b) return; const sec=P.exRestSec>0?P.exRestSec:300; b.end=Date.now()+sec*1000; b.total=sec; b.zero=false; b.prep=sec<=12||!P.prep; saveSession(); paintBreak(); toast('由頭再計'); }
+  if(b.end-Date.now()>curWarn()*1000+1000&&P.prep) b.prep=false; saveSession(); paintBreak(); }
+function breakReset(){ unlockAudio(); const b=W&&W.brk; if(!b) return; const sec=P.exRestSec>0?P.exRestSec:300; b.end=Date.now()+sec*1000; b.total=sec; b.zero=false; b.prep=sec<=curWarn()+2||!P.prep; saveSession(); paintBreak(); toast('由頭再計'); }
 function breakZero(){ unlockAudio(); const b=W&&W.brk; if(!b) return; b.zero=true; b.end=0; saveSession(); brkTick=0; paintBreak(); const bb=$('#brkBottom'); if(bb) bb.innerHTML=breakBottomInner(); toast('已歸零，準備好就撳「開始下一個動作」'); }
-function breakBottomInner(){ const b=W&&W.brk; return `<div class="row"><button class="skip" onclick="go('home')">‹ 主頁</button><button class="primary" onclick="breakSkip()">${b&&b.zero?'開始下一個動作 ›':'跳過休息 · 開始下一個 ›'}</button></div>`; }
+function breakBottomInner(){ const b=W&&W.brk; return `<div class="row"><button class="skip" onclick="goBack()" ${(W&&W.hist||[]).length?'':'disabled'}>‹ 上一個</button><button class="primary" onclick="breakSkip()">${b&&b.zero?'開始下一個動作 ›':'跳過休息 · 即刻開始 ›'}</button></div>`; }
 function renderBreak(){
   if(!W||!W.step) return renderHome();
   if(!W.brk){ V.view='workout'; return renderWorkout(); }
@@ -1034,14 +1049,21 @@ function renderBreak(){
         <div class="in"><div class="timer" id="brkTimer"></div><div class="tcap" id="brkCap"></div></div></div>
       <div class="tctl brk" style="width:100%"><button onclick="breakAdd(-30)">−30 秒</button><button onclick="breakAdd(30)">+30 秒</button><button onclick="breakReset()">${ICON.rewind}重新計</button><button onclick="breakZero()">${ICON.stop}歸零</button></div>
     </div>
-    <div class="card brk-next mt"><div class="lbl">下一個動作</div><div class="nm">${esc(ex.name)}</div>
-      <div class="sub small mt" style="margin-top:4px">${ex.en?esc(ex.en)+' · ':''}${CATS[ex.cat]||''} · ${ex.sets} 組 · 組間休息 ${fmtRest(ex.rest)}</div>
-      <div class="row between mt"><span class="suggest keep">${eq.kind==='body'?'徒手':shortW(ex,eq,st.eq?st.weight:sg.base.w)} × ${st.reps||sg.base.reps} 下</span>
-        ${last?`<span class="sub small">上次 <b style="color:${colorOf(last.rpe)}">${last.rpe}</b>/10 · ${fmtD(last.date)}</span>`:'<span class="sub small">未有紀錄</span>'}</div>
-      ${sg.dir?`<div class="sugbox ${sg.dir>0?'up':'down'}" style="margin-top:10px"><div class="grow"><div class="sb-t">${sg.dir>0?'↑ 建議加':'↓ 建議減'}：${esc(sg.chg)}</div><div class="sb-d">${esc(sg.why)} · 入到動作頁可以撳「套用」</div></div></div>`:''}
+    <div class="card brk-next mt"><div class="lbl">下一個動作</div>${nextExHTML(ex,eq,st,sg,last)}
       ${ex.notes?`<div class="notes mt">${esc(ex.notes)}</div>`:''}</div>
     <div class="sub small center">${P.brkAutoGo!==false&&st.eq?'時間到會自動開始下一個動作嘅第 1 組（綠圈）':'時間到會自動入去下一個動作'}；可以喺「編輯 → 設定」改</div>
     <div class="bottom" id="brkBottom">${breakBottomInner()}</div>`;
+}
+// 休息頁／準備頁：下一個動作要預備嘅重量
+function nextExHTML(ex,eq,st,sg,last){
+  const w=st.eq?st.weight:sg.base.w, lw=eq.kind==='body'||!st.eq&&ex.variants.length>1?'':longW(ex,eq,w);
+  return `<div class="nm">${esc(ex.name)}</div>
+      <div class="sub small mt" style="margin-top:4px">${ex.en?esc(ex.en)+' · ':''}${CATS[ex.cat]||''} · ${ex.sets} 組 · 組間休息 ${fmtRest(ex.rest)}</div>
+      ${!st.eq&&ex.variants.length>1?`<div class="sub small mt">器材：${ex.variants.map(v=>esc(equipOf(v.eq).name)).join('／')}（入到動作頁揀）</div>`:''}
+      <div class="row between mt"><span class="suggest keep">${!st.eq&&ex.variants.length>1?'':esc(eq.name)+' · '}${eq.kind==='body'?'徒手':shortW(ex,eq,w)} × ${st.reps||sg.base.reps} 下</span>
+        ${last?`<span class="sub small">上次 <b style="color:${colorOf(last.rpe)}">${last.rpe}</b>/10 · ${fmtD(last.date)}</span>`:'<span class="sub small">未有紀錄</span>'}</div>
+      ${lw?`<div class="sub small" style="margin-top:6px">${lw}</div>`:''}
+      ${sg.dir?`<div class="sugbox ${sg.dir>0?'up':'down'}" style="margin-top:10px"><div class="grow"><div class="sb-t">${sg.dir>0?'↑ 建議加':'↓ 建議減'}：${esc(sg.chg)}</div><div class="sb-d">入到動作頁可以撳「套用」</div></div></div>`:''}`;
 }
 // 休息／準備倒數完：入去動作頁並直接開始第 1 組（綠圈），唔使再撳
 function autoFirstSet(late){
@@ -1050,16 +1072,22 @@ function autoFirstSet(late){
   go('workout'); setTimeout(()=>{ if(W&&W.step===st&&!st.doing&&V.view==='workout') beginSet(true); },90);
   toast('第 1 組開始 💪'); return true;
 }
+// 撳「跳過休息／準備好」：入去動作頁並即刻開始（綠圈），唔使再撳黃圈
+function goStart(){
+  const st=W&&W.step, ex=st&&S.ex[st.ex]; go('workout');
+  if(st&&ex&&st.eq&&!st.doing&&!setsComplete(st,ex)){ setTimeout(()=>{ if(W&&W.step===st&&!st.doing&&V.view==='workout') beginSet(true); },90); return true; }
+  return false;
+}
 function skipPreWorkout(){
   unlockAudio(); if(!W||!W.step) return;
-  W.preStart=null; saveSession(); sound('go'); flash('go'); speak('準備好，開始第一個動作');
-  go('workout'); toast('開始第一個動作 💪');
+  W.preStart=null; prepTick=0; saveSession();
+  if(!goStart()){ sound('go'); flash('go'); toast('揀咗器材就可以開始'); } else toast('第 1 組開始 💪');
 }
 function renderPrep(){
   if(!W||!W.step) return renderHome();
   if(!W.preStart){ V.view='workout'; return renderWorkout(); }
   const ex=S.ex[W.step.ex]; if(!ex){ V.view='workout'; return renderWorkout(); }
-  const eqId=W.step.eq||ex.defaultEq||ex.variants[0].eq, eq=equipOf(eqId);
+  const st=W.step, eqId=st.eq||ex.defaultEq||ex.variants[0].eq, eq=equipOf(eqId), sg=suggest(ex,eqId), last=logsFor(ex.id,eqId)[0];
   const pct=Math.round(W.idx/Math.max(1,W.queue.length)*100);
   return `<div class="topbar"><button class="icon-btn" onclick="go('home')">${ICON.back}</button><div class="title small">訓練前準備${CLOCK()}</div>${SPACER}</div>
     <div class="progress-line"><i style="width:${pct}%"></i></div>
@@ -1075,10 +1103,7 @@ function renderPrep(){
       <div class="lbl" style="margin-top:14px">⌚ Apple Watch 提醒</div>
       <div class="notes">打開「體能訓練」（Fitness）→ 揀「傳統肌力訓練」或最適合你今日嘅運動 → 撳開始。手錶需要你手動開啟；Gym Log 唔會直接切換 Apple Watch 嘅運動模式。</div>
     </div>
-    <div class="card brk-next"><div class="lbl">今日第一個動作</div><div class="nm">${esc(ex.name)}</div>
-      <div class="sub small mt">${ex.en?esc(ex.en)+' · ':''}${CATS[ex.cat]||''} · ${ex.sets}×${ex.reps} · 組間休息 ${fmtRest(ex.rest)}</div>
-      <div class="sub small mt">器材：${esc(eq.name)}</div>
-    </div>
+    <div class="card brk-next"><div class="lbl">今日第一個動作</div>${nextExHTML(ex,eq,st,sg,last)}</div>
     <div class="sub small center">${P.brkAutoGo!==false&&W.step.eq?'倒數完會自動開始第一個動作嘅第 1 組':'倒數完會自動進入第一個動作'}；如果已經準備好，可以直接開始。</div>
     <div class="bottom" id="prepBottom"><div class="row"><button class="skip" onclick="go('home')">‹ 主頁</button><button class="primary" onclick="skipPreWorkout()">準備好，開始第一個動作 ›</button></div></div>`;
 }
@@ -1086,7 +1111,7 @@ let prepState=null, prepFx='', prepFxUntil=0, prepTick=0;
 function paintPrep(){
   const e=$('#prepTimer'), p=W&&W.preStart; if(!e||!p) return;
   const c=$('#prepCap'), ring=$('#prepRing'), fg=ring&&ring.querySelector('.fg'), now=Date.now();
-  const rem=Math.max(0,Math.ceil((p.end-now)/1000)), hot=rem<=10;
+  const wn=curWarn(), rem=Math.max(0,Math.ceil((p.end-now)/1000)), hot=rem<=wn;
   const big=fmtClock(rem), cls=hot?'warn':'', pct=p.total?Math.max(0,Math.min(1,(p.end-now)/(p.total*1000))):0;
   let restart=false;
   if(cls!==prepState){ const prev=prepState; prepState=cls; if(prev!==null){ prepFx=(prev===''&&cls==='warn')?'beat':'enter'; prepFxUntil=now+(prepFx==='beat'?560:470); restart=true; } }
@@ -1094,7 +1119,7 @@ function paintPrep(){
   if(restart){ e.className='timer '+cls; void e.offsetWidth; }
   const nc='timer '+cls+(now<prepFxUntil?' '+prepFx:''); if(e.className!==nc) e.className=nc;
   if(e.textContent!==big) e.textContent=big;
-  if(c){ const cap=hot?'準備好啦，10 秒後開始第一個動作':'飲水、準備器材，記得開啟 Apple Watch 運動模式'; if(c.textContent!==cap)c.textContent=cap; c.className='tcap'+(hot?' hot':''); }
+  if(c){ const cap=hot?`準備好啦，${wn} 秒內開始第一個動作`:'飲水、準備器材，記得開啟 Apple Watch 運動模式'; if(c.textContent!==cap)c.textContent=cap; c.className='tcap'+(hot?' hot':''); }
   if(ring) ring.classList.toggle('hot',hot);
   if(fg) fg.style.strokeDashoffset=(BRK_C*(1-pct)).toFixed(1);
 }
@@ -1105,7 +1130,7 @@ function paintBreak(){
   const st=W.step, ex=st&&S.ex[st.ex];
   let big,cls,cap,hot=false,pct=0;
   if(b.zero){ big='0:00'; cls='ready'; cap='已歸零 · 準備好就撳下面'; }
-  else{ const r=Math.max(0,Math.ceil((b.end-now)/1000)); big=fmtClock(r); hot=r<=10; cls=hot?'warn':''; pct=b.total?Math.max(0,Math.min(1,(b.end-now)/(b.total*1000))):0;
+  else{ const r=Math.max(0,Math.ceil((b.end-now)/1000)); big=fmtClock(r); hot=r<=curWarn(); cls=hot?'warn':''; pct=b.total?Math.max(0,Math.min(1,(b.end-now)/(b.total*1000))):0;
     cap=hot?'準備好姿勢！就嚟開始':'休息緊 · 飲啖水先'; }
   let restart=false;
   if(cls!==brkState){ const prev=brkState; brkState=cls; if(prev!==null){ brkFx=(prev===''&&cls==='warn')?'beat':'enter'; brkFxUntil=now+(brkFx==='beat'?560:470); restart=true; } }
@@ -1138,7 +1163,7 @@ function setsCardHTML(ex,st){
   }
   const ctrl=timerEnd&&!st.doing&&!done?`<div class="tctl"><button onclick="addRest(-30)">−30 秒</button><button onclick="addRest(30)">+30 秒</button><button onclick="restartRest()">${ICON.rewind}重新計</button><button onclick="zeroRest()">${ICON.stop}歸零</button></div>`:'';
   return `<div class="row between"><b>組數</b><span class="sub small">撳數字可以手動剔／撤回</span></div>
-    <div class="sets">${nums}</div>
+    <div class="sets" style="--per:${n<=5?n:Math.ceil(n/Math.ceil(n/5))}">${nums}</div>
     <div class="timer" id="timer"></div><div class="tcap" id="timerCap"></div><div class="restbar" id="restBar"><i></i></div>
     ${btn}${ctrl}`;
 }
@@ -1160,7 +1185,7 @@ function paintTimer(){
   if(setsComplete(st,ex)){ big='✓'; cls='done'; cap=st.rpe==null?'組數完成 · 揀返難度 👇':`完成 · 撳下面「${W.idx+1>=W.queue.length?'完成動作':'下一個'}」`; }
   else if(st.doing){ const el=(now-(st.doingStart||now))/1000; big=fmtClock(el); cls='doing'; const last=st.sets===ex.sets-1;
     cap=last?(P.autoLast>0?`最後一組做緊 · ${fmtRest(Math.max(0,Math.ceil(P.autoLast-el)))} 後自動當完成`:'最後一組做緊 · 做完撳下面'):`第 ${st.sets+1} 組做緊 · 做完撳下面`; }
-  else if(timerEnd){ const r=Math.max(0,Math.ceil((timerEnd-now)/1000)); big=fmtClock(r); hot=r<=10; cls=hot?'warn':'';
+  else if(timerEnd){ const r=Math.max(0,Math.ceil((timerEnd-now)/1000)); big=fmtClock(r); hot=r<=curWarn(); cls=hot?'warn':'';
     cap=hot?`準備好姿勢！第 ${st.sets+1} 組就嚟開始`:`休息緊 · 之後做第 ${st.sets+1} 組`;
     pct=timerTotal?Math.max(0,Math.min(100,(timerEnd-now)/(timerTotal*1000)*100)):0; }
   else { big='準備'; cls='ready'; cap=`準備好就撳「開始第 ${st.sets+1} 組」`; }
@@ -1206,7 +1231,7 @@ function clockText(){ if(!P.clock||!W||!W.start) return ''; const s=Math.max(0,M
   return '⏱ 已練 '+(h?h+':'+String(m).padStart(2,'0'):m)+':'+String(s%60).padStart(2,'0'); }
 const CLOCK=()=>P.clock?`<div class="sync-line" id="sessClock" style="font-variant-numeric:tabular-nums">${clockText()}</div>`:'';
 /* ---- 上次備註 ---- */
-function lastNoteHTML(ls){ if(!P.lastNote) return ''; const l=(ls||[]).find(x=>x.note&&String(x.note).trim()); if(!l) return '';
+function lastNoteHTML(ls){ if(!P.lastNote) return ''; const l=(ls||[])[0]; if(!l||!l.note||!String(l.note).trim()) return '';   // 只睇最近一次；之後再做過就唔再顯示
   return `<div class="card memo"><b>📝 上次備註</b><span class="sub small"> · ${fmtD(l.date)}</span><div class="notes mt" style="margin-top:6px">${esc(l.note)}</div></div>`; }
 /* ---- 熱身組建議：大約 50%×8 → 70%×5 → 85%×3，自動揀砌得到嘅重量；唔計入組數 ---- */
 function plateTxt(eq,w){ const b=platesBreak(eq,w); return b?(eq.perSide?'每邊 ':'')+b.filter(p=>p.k).map(p=>fmtW(p.w)+(p.k>1?'×'+p.k:'')).join(' + '):''; }
@@ -1249,7 +1274,7 @@ function tickTimer(){
     if(!W.step||!S.ex[W.step.ex]){ W.preStart=null; saveSession(); }
     else{
       const rem=p.end-now;
-      if(!p.prep&&rem<=10500&&rem>0){ p.prep=true; saveSession(); if(rem>7000){ sound('prep'); flash('prep'); speak('仲有十秒，準備開始'); } }
+      const wn=curWarn(); if(!p.prep&&rem<=wn*1000+500&&rem>0){ p.prep=true; saveSession(); if(rem>Math.max(3500,wn*1000-3000)){ sound('prep'); flash('prep'); speak(`仲有${wn}秒，準備開始`); } }
       prepTick=tickSound(rem,prepTick);
       if(rem<=0){ const late=now-p.end; W.preStart=null; prepTick=0; saveSession();
         if(V.view==='prep'&&!autoFirstSet(late)){ sound('go'); flash('go'); speak('準備時間完，開始第一個動作'); go('workout'); toast(late>60000?'準備時間已過，開始第一個動作 💪':'準備完成，開始第一個動作 💪'); }
@@ -1262,7 +1287,7 @@ function tickTimer(){
     if(!W.step||!S.ex[W.step.ex]){ W.brk=null; saveSession(); }
     else if(!b.zero){
       const rem=b.end-now;
-      if(!b.prep&&rem<=10500&&rem>0){ b.prep=true; saveSession(); if(rem>7000){ sound('prep'); flash('prep'); speak('仲有十秒'); } }
+      const wn=curWarn(); if(!b.prep&&rem<=wn*1000+500&&rem>0){ b.prep=true; saveSession(); if(rem>Math.max(3500,wn*1000-3000)){ sound('prep'); flash('prep'); speak(`仲有${wn}秒`); } }
       brkTick=tickSound(rem,brkTick);
       if(rem<=0){ W.brk=null; brkTick=0; saveSession();
         if(V.view==='break'&&!autoFirstSet(now-b.end)){ sound('go'); flash('go'); speak('休息完，開始下一個動作'); go('workout'); toast(now-b.end>60000?`休息過咗 ${fmtClock((now-b.end)/1000)}，開始啦`:'休息完，開始下一個動作 💪'); } }
@@ -1273,7 +1298,7 @@ function tickTimer(){
     const st=W.step, ex=S.ex[st.ex];
     if(timerEnd&&!st.doing&&!setsComplete(st,ex)){
       const rem=timerEnd-now;
-      if(!prepDone&&rem<=10500&&rem>0){ prepDone=true; W.prep=true; saveSession(); if(rem>7000){ sound('prep'); flash('prep'); speak('仲有十秒'); } }
+      const wn=warnOf(ex); if(!prepDone&&rem<=wn*1000+500&&rem>0){ prepDone=true; W.prep=true; saveSession(); if(rem>Math.max(3500,wn*1000-3000)){ sound('prep'); flash('prep'); speak(`仲有${wn}秒`); } }
       restTick=tickSound(rem,restTick);
       if(rem<=0){ const late=now-timerEnd;
         if(late<=60000&&P.autoGo!==false) beginSet(true);
@@ -1343,8 +1368,37 @@ function skipMenu(){
   showModal(`<div class="mmsg" style="margin-bottom:12px">「${esc(ex.name)}」想點？</div>
     ${nxt?`<button class="choice" style="background:var(--card2)" onclick="skipChoice('next')"><b>⇅ 先做下一個</b><span>先做「${esc(nxt.name)}」，做完返嚟做呢個</span></button>`:''}
     ${left>1?`<button class="choice" style="background:var(--card2)" onclick="skipChoice('end')"><b>⤓ 排到最後先做</b><span>做晒其他動作先返嚟做</span></button>`:''}
+    ${left>1?`<button class="choice" style="background:var(--card2)" onclick="jumpMenu()"><b>↪ 揀今日另一個動作先做</b><span>由課表餘下 ${left} 個動作揀</span></button>`:''}
+    <button class="choice" style="background:var(--card2)" onclick="insertMenu()"><b>＋ 而家加做一個動作</b><span>課表冇嘅都得，做完再返嚟做「${esc(ex.name)}」</span></button>
     <button class="choice" style="background:var(--card2)" onclick="skipChoice('skip')"><b style="color:var(--red)">✕ 今日唔做</b><span>直接跳過，唔會記錄</span></button>
     <button class="secondary" onclick="closeModal(false)">取消</button>`);
+}
+function exChoice(id,fn,extra){ const e=S.ex[id]; if(!e) return ''; const eqId=e.defaultEq||e.variants[0].eq, q=equipOf(eqId), sg=suggest(e,eqId);
+  return `<button class="choice" style="background:var(--card2)" onclick="${fn}"><b>${esc(e.name)}</b><span>${CATS[e.cat]||''} · ${q.kind==='body'?'徒手':shortW(e,q,sg.base.w)} × ${sg.base.reps}${extra?' · '+extra:''}</span></button>`; }
+function jumpMenu(){
+  if(!W||!W.step) return; const q=W.queue, i=W.idx;
+  showModal(`<div class="row between" style="margin-bottom:12px"><b style="font-size:18px">揀邊個動作先做？</b><button class="mini" onclick="closeModal(false)">✕</button></div>
+    ${q.map((id,j)=>j>i?exChoice(id,`jumpTo(${j})`):'').join('')}
+    <button class="secondary" onclick="skipMenu()">‹ 返回</button>`);
+}
+function jumpTo(j){
+  closeModal(false); if(!W||!W.step) return; const q=W.queue, i=W.idx; if(j<=i||j>=q.length) return;
+  const cur=S.ex[q[i]]; pushHist(null); q.splice(i,0,q.splice(j,1)[0]); enterExercise(); saveSession();
+  toast(`先做呢個，「${cur?cur.name:''}」排喺佢後面`); go('workout');
+}
+function insertMenu(){
+  if(!W||!W.step) return; const rest=new Set(W.queue.slice(W.idx+1)), cur=W.step.ex;
+  const ids=Object.keys(S.ex).filter(id=>id!==cur).sort((a,b)=>Object.keys(CATS).indexOf(S.ex[a].cat)-Object.keys(CATS).indexOf(S.ex[b].cat));
+  let html=`<div class="row between" style="margin-bottom:12px"><b style="font-size:18px">而家加做邊個動作？</b><button class="mini" onclick="closeModal(false)">✕</button></div>`, lastCat='';
+  ids.forEach(id=>{ const e=S.ex[id]; if(e.cat!==lastCat){ lastCat=e.cat; html+=`<div class="sub small" style="margin:12px 4px 6px"><b>${CATS[e.cat]||'其他'}</b></div>`; }
+    html+=exChoice(id,`insertEx('${id}')`,rest.has(id)?'今日課表稍後有':W.done.includes(id)?'今日做咗':''); });
+  showModal(html+`<button class="secondary" onclick="skipMenu()">‹ 返回</button>`);
+}
+function insertEx(id){
+  closeModal(false); if(!W||!W.step||!S.ex[id]) return;
+  const j=W.queue.indexOf(id,W.idx+1); if(j>W.idx){ jumpTo(j); return; }   // 課表稍後本身有：直接搬前
+  const cur=S.ex[W.step.ex]; pushHist(null); W.queue.splice(W.idx,0,id); W.xtra=W.xtra||[]; if(!W.xtra.includes(id)) W.xtra.push(id);
+  enterExercise(); saveSession(); toast(`已加入「${S.ex[id].name}」，做完再做「${cur?cur.name:''}」`); go('workout');
 }
 function skipChoice(k){
   closeModal(false); if(!W||!W.step) return;
@@ -1362,7 +1416,7 @@ function nextExercise(){
   const v=variantOf(ex,st.eq); const now=Date.now(); const isBody=equipOf(st.eq).kind==='body';
   const prev=logsFor(ex.id,st.eq); const prevMax=prev.length?Math.max(...prev.map(l=>l.weight)):null;
   const pr=!isBody&&prevMax!=null&&st.weight>prevMax+1e-9; const id=uid();
-  S.logs.push({id,date:W.date,ts:now,ex:ex.id,eq:st.eq,weight:st.weight,reps:st.reps||ex.reps,lr:st.lr>0&&(st.am||st.lr!==(st.reps||ex.reps))?st.lr:undefined,am:st.am||undefined,rpe:st.rpe,sets:st.sets||ex.sets,sd:String(W.dow),extra:!!W.extraMode,pw:v.weight,pr:pr||undefined,note:(st.note||'').trim()||undefined,mt:now});
+  S.logs.push({id,date:W.date,ts:now,ex:ex.id,eq:st.eq,weight:st.weight,reps:st.reps||ex.reps,lr:st.lr>0&&(st.am||st.lr!==(st.reps||ex.reps))?st.lr:undefined,am:st.am||undefined,rpe:st.rpe,sets:st.sets||ex.sets,sd:String(W.dow),extra:!!W.extraMode||(W.xtra||[]).includes(ex.id),pw:v.weight,pr:pr||undefined,note:(st.note||'').trim()||undefined,mt:now});
   if(!isBody&&ex.variants.some(x=>x.eq===st.eq)) v.weight=st.weight; // 唔改 mt：重量由紀錄推算，避免同步時覆蓋另一部機嘅動作設定
   pushHist(id); save(); W.done.push(ex.id);
   toast(pr?`🏆 新重量紀錄！${fmtW(st.weight)}kg（之前 ${fmtW(prevMax)}kg）`:'已記錄 ✓'); advance(true);
@@ -1397,12 +1451,12 @@ function weightUI(ex,eq,w){
   return html;
 }
 function rpeDynHTML(ex,eq,st,ls){
-  let desc=`<div class="d" style="margin-top:10px">問自己：<b>最後一組做完最後嗰下，仲可以再做幾多下標準動作？</b><br>5 下以上＝1 · 4＝2 · 3＝3 · 2＝4 · 1＝5 · 0（做齊但冇得再多）＝6 · 做唔齊＝7–10<br><span class="sub small">研究發現大部分人會估少約 1 下。唔使次次做到力竭：平時停喺目標次數、估返仲剩幾多下就得；每隔幾次先揀一次「做到盡」校正。</span></div>`;
+  let desc=`<div class="d" style="margin-top:10px">最後一組做完，仲可以再做幾多下？</div>`;
   if(st.rpe){
     const R=RPE[st.rpe]; const fake={weight:st.weight,reps:st.reps||ex.reps,lr:st.lr>0?st.lr:undefined,rpe:st.rpe,ts:Date.now()};
     const sg=planFrom(ex,eq,[fake].concat(ls),null); const chg=sg.dir?sugChange(ex,eq,sg):'';
     const nxt=sg.dir>0?`下次建議加：${chg}`:sg.dir<0?`下次建議減：${chg}`:'下次：維持';
-    desc=`<div class="t" style="color:${colorOf(st.rpe)}">${st.rpe}　${R.t} <span class="code">${R.r}</span>${R.code?`<span class="code">舊：${R.code}</span>`:''}</div><div class="d">${R.d}</div><div class="next" style="color:${sg.dir>0?'var(--green)':sg.dir<0?'var(--red)':'var(--text)'}">${nxt}<span class="sub small" style="font-weight:500">　${esc(sg.why)}</span></div>${sg.dir?'<div class="sub small" style="margin-top:3px">只係建議，下次唔會自動改，喺重量旁邊撳「套用」先會用</div>':''}`;
+    desc=`<div class="t" style="color:${colorOf(st.rpe)}">${st.rpe}　${R.t} <span class="code">${R.r}</span></div><div class="next" style="color:${sg.dir>0?'var(--green)':sg.dir<0?'var(--red)':'var(--text)'}">${nxt}</div>`;
   }
   return `<div class="rpe-desc">${desc}</div><div class="rpe-bar">${Array.from({length:10},(_,i)=>`<button class="${st.rpe===i+1?'on':''}" style="background:${RPE_COLORS[i+1]}" onclick="setRpe(${i+1})">${i+1}</button>`).join('')}</div><div class="rpe-rir">${['5+','4','3','2','1','0','差1–2','差3–4','一半','跌組'].map(t=>`<span>${t}</span>`).join('')}</div><div class="sub small" style="text-align:center;margin-top:2px">↑ 仲剩幾多下</div>${lrRowHTML(ex,st)}${calNoteHTML(ex,eq,st,ls)}`;
 }
@@ -1445,11 +1499,11 @@ function renderWorkout(){
       <div><b>${esc(eq.name)}</b>${ex.variants.length>1?` <button class="badge" onclick="W.step.eq=null;saveSession();render()">轉器材</button>`:''}<div class="sub small" style="margin-top:3px">進步方式：${PROG_LBL[progOf(ex,eq)]}</div></div>
       <div class="last">${last?`<div class="n" style="color:${colorOf(last.rpe)}">${last.rpe}<small>/10</small></div><div class="sub small">上次 ${eq.kind==='body'?'徒手':fmtW(last.weight)+'kg'} × ${repsOfLog(last,ex)} · ${fmtD(last.date)}</div>`:`<div class="sub small">未有紀錄</div>`}</div></div>`;
   html+=sugBoxHTML(ex,eq,st,sg);
-  html+=weightUI(ex,eq,st.weight)+repsUI(ex,eq,st)+`</div>`+lastNoteHTML(ls)+warmupHTML(ex,eq,st);
+  html+=weightUI(ex,eq,st.weight)+repsUI(ex,eq,st)+`</div>`+lastNoteHTML(logsFor(ex.id))+warmupHTML(ex,eq,st);
   html+=`<div class="card" id="setsCard">${setsCardHTML(ex,st)}</div></div><div class="wcol2">`;
   html+=`<div class="card" id="rpeCard"><div class="row between"><b>今日難度</b><span class="sub small">1 輕鬆 ─ 10 力竭</span></div>
     <div id="rpeDyn">${rpeDynHTML(ex,eq,st,ls)}</div>
-    <input class="mt" placeholder="備註（可留空）例如：左膊有少少痛、用咗闊握" value="${esc(st.note||'')}" oninput="setNote(this.value)"></div>`;
+    <input class="mt" placeholder="今日備註（只會喺下次顯示一次）" value="${esc(st.note||'')}" oninput="setNote(this.value)"></div>`;
   if(ex.notes) html+=`<div class="card"><b>動作指引</b><div class="notes mt">${esc(ex.notes)}</div></div>`;
   if(ls.length) html+=`<div class="card"><div class="row between"><b>最近紀錄</b><span class="sub small">撳一條可以改／刪</span></div>${ls.slice(0,4).map(l=>logRow(l,false)).join('')}</div>`;
   return html+`</div></div>`+bottom;
@@ -1931,7 +1985,7 @@ function pickEx(id){(S.schedule[V.tab]=S.schedule[V.tab]||{main:[],extras:[]})[V
 /* 動作表單 */
 function renderExForm(){
   const isNew=!V.id||!S.ex[V.id];
-  const e=isNew?{name:'',en:'',cat:'other',sets:4,reps:12,rest:60,perSide:false,variants:[{eq:'cable',weight:10}],ask:false,defaultEq:'cable',notes:''}:S.ex[V.id];
+  const e=isNew?{name:'',en:'',cat:'other',sets:4,reps:8,repsMax:12,rest:60,perSide:false,variants:[{eq:'cable',weight:10}],ask:false,defaultEq:'cable',notes:''}:S.ex[V.id];
   const v2=e.variants[1]||{eq:'',weight:''};
   const eqOpts=sel=>Object.values(S.equip).map(q=>`<option value="${q.id}" ${q.id===sel?'selected':''}>${esc(q.name)}（${KINDS[q.kind]}）</option>`).join('');
   const days=isNew?[]:DAY_ORDER.filter(k=>S.schedule[k]&&S.schedule[k].main.includes(V.id));
@@ -1943,6 +1997,7 @@ function renderExForm(){
     <div class="field"><label class="label">部位分類</label><select id="f_cat">${Object.keys(CATS).map(k=>`<option value="${k}" ${k===e.cat?'selected':''}>${CATS[k]}</option>`).join('')}</select></div>
     <div class="three"><div><label class="label">組數</label><input id="f_sets" type="number" inputmode="numeric" value="${e.sets}"></div><div><label class="label">次數</label><input id="f_reps" type="number" inputmode="numeric" value="${e.reps}"></div><div><label class="label">休息 (秒)</label><input id="f_rest" type="number" inputmode="numeric" value="${e.rest}"></div></div>
     <div class="sub small mt">參考：一般 60s、複合動作（下拉／划船／臥推／深蹲）120s、腹部 30s</div>
+    <div class="field"><label class="label">倒數剩幾多秒開始提示（秒）</label><input id="f_warn" type="number" inputmode="numeric" value="${warnOf(e)}"><div class="sub small mt">預設 10 秒。要上槓、調座椅之類需要多啲時間準備嘅動作可以改長啲（3–120）。組間休息、動作之間休息同訓練前準備都用呢個。</div></div>
    </div>
    <div class="card collap ${isNew||OPEN.has('progCard')?'open':''}" id="progCard">
     <button class="collap-h" onclick="toggleCollap('progCard')"><div><b>進步方式</b><div class="sub small" id="progSum" style="margin-top:2px"></div></div><span class="chev">›</span></button>
@@ -1999,7 +2054,7 @@ function exFormEqHint(){
   const ps=$('#perSideRow'); if(ps) ps.style.display=ids.some(id=>equipOf(id).kind==='stack')?'':'none';
   const k=(document.querySelector('#f_prog button.on')||{}).dataset; const pk=k&&k.k||'weight';
   const allBody=ids.length&&ids.every(id=>equipOf(id).kind==='body');
-  const ph=$('#progHelp'); if(ph) ph.innerHTML=allBody?'徒手：一律<b>加次數</b>（冇得加重量）。':pk==='weight'?'達標就建議加重量，次數唔變。':pk==='reps'?'達標就建議加 1–2 下，重量唔變（徒手亦一樣）。':'先每次加 1–2 下，加到「次數上限」先加重量，然後次數返返做起（雙重進階）。';
+  const ph=$('#progHelp'); if(ph) ph.innerHTML=allBody?'徒手：一律<b>加次數</b>（冇得加重量）。':pk==='weight'?'達標就只建議加重量，次數唔變。':pk==='reps'?'達標就建議加次數（按最後一組實際做到嘅極限直接跳），重量唔變。':'先加次數（按你做到嘅極限直接跳），去到「次數上限」仲多做到 2 下就加重量，然後次數返返由「次數」做起（雙重進階，增肌建議 8–12）。';
   const rr=$('#rmaxRow'); if(rr) rr.style.display=pk==='auto'&&!allBody?'':'none';
   const sm=$('#progSum'); if(sm){ const rm=$('#f_rmax'); sm.textContent=allBody?'加次數（徒手）':pk==='weight'?'加重量，次數唔變':pk==='reps'?'加次數，重量唔變':`先加次數，去到 ${rm&&rm.value?rm.value:'上限'} 下先加重`; }
 }
@@ -2014,7 +2069,8 @@ function saveForm(){
   let def=$('#f_def').value; if(!variants.some(v=>v.eq===def)) def=variants[0].eq;
   S.ex[id]=Object.assign(S.ex[id]||{id},{id,name,en:$('#f_en').value.trim(),cat:$('#f_cat').value,sets:Math.min(20,Math.max(1,parseInt($('#f_sets').value)||4)),reps:Math.min(200,Math.max(1,parseInt($('#f_reps').value)||12)),rest:Math.min(900,Math.max(0,isNaN(parseInt($('#f_rest').value))?60:parseInt($('#f_rest').value))),
     perSide:$('#f_perSide').classList.contains('on'),variants,ask,defaultEq:ask?null:def,notes:$('#f_notes').value,mt:Date.now(),
-    prog:((document.querySelector('#f_prog button.on')||{}).dataset||{}).k||'weight'});
+    prog:((document.querySelector('#f_prog button.on')||{}).dataset||{}).k||'weight',
+    warn:Math.min(120,Math.max(3,parseInt($('#f_warn').value)||10))});
   { const e2=S.ex[id], m=parseInt($('#f_rmax').value); e2.repsMax=m>e2.reps?Math.min(200,m):e2.reps+3; }
   delete S.deleted['ex:'+id];
   if(V.from==='pick'){(S.schedule[V.tab]=S.schedule[V.tab]||{main:[],extras:[]})[V.key].push(id);touchSched();save();toast('已新增並加入');go('edit',{tab:V.tab});return;}
@@ -2218,14 +2274,13 @@ function renderProgCfgCard(){
     <div class="collap-b">
     <div class="two"><div><label class="label" style="margin-top:0">門檻難度</label><select onchange="setCfg('upMax',+this.value)">${mOpts.map(([v,t])=>`<option value="${v}" ${C.upMax===v?'selected':''}>${t}</option>`).join('')}</select></div>
     <div><label class="label" style="margin-top:0">門檻要連續幾多次</label><select onchange="setCfg('upN',+this.value)">${nOpts.map(([v,t])=>`<option value="${v}" ${C.upN===v?'selected':''}>${t}</option>`).join('')}</select></div></div>
-    <label class="label">加重後預計差幾多下先夠目標就算跳得太大（改為先加次數）</label><select onchange="setCfg('jumpTol',+this.value)">${[[0.5,'差 0.5 下以上（好保守）'],[1.5,'差 1.5 下以上（預設）'],[2.5,'差 2.5 下以上（進取）'],[99,'唔理，照跳格']].map(([v,t])=>`<option value="${v}" ${Math.abs(C.jumpTol-v)<1e-9?'selected':''}>${t}</option>`).join('')}</select>
     <div class="help mt"><b>難度 = 最後一組做完最後嗰下仲剩幾多下餘力</b>（5＝1 下、4＝2 下、6＝0 下）。app 會用「實際做到 + 餘力」估計你嘅極限次數。同一個重量、同一個次數：<br>
     · 估計極限比目標<b>多 ${(RPE_RIR[C.upMax]||0)+1} 下或以上</b>（例如揀 ${C.upMax-1} 或以下，或者多做咗幾下都仲有力）→ <b>下次即刻</b>加<br>
     · 仲有 <b>${RPE_RIR[C.upMax]||0} 下</b>餘力（難度 ${C.upMax}）→ 要<b>連續 ${C.upN} 次</b>先加<br>
     · 有 ${RPE_RIR[C.upMax]||0} 下餘力，而且比上次<b>多咗 2 下或以上</b>（例如 7→5）→ 即刻加<br>
     · 做唔齊目標 → 一定唔加<br>
     加幾多：用估算 1RM（Epley）計出「目標次數仲剩約 1 下餘力」嘅重量，上身最多 +7.5%、腿 +10%，最少一格；建議會寫埋預計加完嘅難度。<br>
-    跳格太大：預計加完會差多過上面揀嘅下數 → 先加次數，去到次數上限先跳格，次數返返由頭做起。<br>
+    「加重量」模式只會加重量，次數唔變；「次數＋重量」模式先加次數，去到上限仲多做到 ${(RPE_RIR[C.upMax]||0)+1} 下就加重，次數返返由下限做起。加次數會按你最後一組實際做到嘅極限直接跳，唔會次次淨係 +2。<br>
     減：力竭（10）一次、連續兩次差 3 下或以上、或者連續三次做唔齊 → 減到估計做齊仲有 1–2 下餘力嘅重量（−3% 至 −12%）；啱啱加完就差 3 下或以上 → 返返上次。21 日冇練唔加，42 日冇練減約 10%。<br>
     平台期：同一重量同一次數連續 ${PLATEAU_N} 次（${PLATEAU_DAYS} 日以上）都冇加到，會提示減量週或者轉次數範圍。<br>
     建議<b>唔會自動套用</b>，撳「套用」先改。每個動作嘅「加重量／加次數」喺編輯動作入面揀。</div></div></div>`;
@@ -2239,7 +2294,7 @@ function renderPrefsCard(){
   return `<h2>訓練畫面（只影響呢部機）</h2><div class="card">
     <div class="toggle"><div><b>熱身組建議</b><div class="sub small">第一組未開始前，按工作重量建議 50%×8 → 70%×5 → 85%×3，自動揀砌得到嘅重量（槓鈴會寫埋點上片）</div></div><button class="switch ${P.warmup?'on':''}" onclick="P.warmup=!P.warmup;savePrefs();render()"></button></div>
     ${P.warmup?`<div class="toggle"><div><b>所有動作都顯示</b><div class="sub small">關：只係大重量動作（組間休息 90 秒或以上）先顯示</div></div><button class="switch ${P.warmupAll?'on':''}" onclick="P.warmupAll=!P.warmupAll;savePrefs();render()"></button></div>`:''}
-    <div class="toggle"><div><b>顯示上次備註</b><div class="sub small">上次做呢個動作有寫備註（例如「左膊痛」「用闊握」），開頭會提返你</div></div><button class="switch ${P.lastNote?'on':''}" onclick="P.lastNote=!P.lastNote;savePrefs();render()"></button></div>
+    <div class="toggle"><div><b>顯示上次備註</b><div class="sub small">上次做呢個動作有寫備註，下次開頭會提返你一次；再做過就唔再顯示（長期要記嘅寫入動作指引）</div></div><button class="switch ${P.lastNote?'on':''}" onclick="P.lastNote=!P.lastNote;savePrefs();render()"></button></div>
     <div class="toggle"><div><b>顯示訓練總時間</b><div class="sub small">頂部顯示由開始訓練到而家練咗幾耐</div></div><button class="switch ${P.clock?'on':''}" onclick="P.clock=!P.clock;savePrefs();render()"></button></div>
     <div class="toggle"><div><b>完成慶祝動畫</b><div class="sub small">完成訓練時嘅彩紙、火箭同音效</div></div><button class="switch ${P.celebrate?'on':''}" onclick="P.celebrate=!P.celebrate;savePrefs();render()"></button></div></div>
     ${ringAnimationSettingsHTML()}
@@ -2251,8 +2306,8 @@ function renderPrefsCard(){
     <h2>計時同聲音（只影響呢部機）</h2><div class="card">
     <div class="toggle"><div><b>休息完自動開始下一組</b><div class="sub small">開：組間休息倒數完會自動轉做「做緊」並開始計時；關：響完會停喺「準備」，等你自己撳開始</div></div><button class="switch ${P.autoGo?'on':''}" onclick="P.autoGo=!P.autoGo;savePrefs();render()"></button></div>
     <div class="toggle"><div><b>語音提示（廣東話）</b><div class="sub small">講「仲有十秒」「開始」「休息完」；用系統語音，冇廣東話語音嘅話會用其他中文 <button class="badge" onclick="event.stopPropagation();unlockAudio();speak('仲有十秒',true)">▶ 試聽</button></div></div><button class="switch ${P.voice?'on':''}" onclick="P.voice=!P.voice;savePrefs();if(P.voice){_spkU=false;unlockSpeech();}render()"></button></div>
-    <div class="toggle"><div><b>螢幕閃色提示</b><div class="sub small">10 秒提示閃橙色、開始時閃綠色（震動唔受影響）</div></div><button class="switch ${P.flash?'on':''}" onclick="P.flash=!P.flash;savePrefs();render()"></button></div>
-    <div class="toggle"><div><b>倒數 10 秒提示音</b><div class="sub small">休息仲有 10 秒會「嘟嘟嘟」三聲，提你準備好姿勢</div></div><button class="switch ${P.prep?'on':''}" onclick="P.prep=!P.prep;savePrefs();render()"></button></div>
+    <div class="toggle"><div><b>螢幕閃色提示</b><div class="sub small">倒數提示閃橙色、開始時閃綠色（震動唔受影響）</div></div><button class="switch ${P.flash?'on':''}" onclick="P.flash=!P.flash;savePrefs();render()"></button></div>
+    <div class="toggle"><div><b>倒數提示音</b><div class="sub small">休息仲有幾秒會「嘟嘟嘟」三聲，提你準備好姿勢；幾多秒喺每個動作嘅設定度改（預設 10 秒）</div></div><button class="switch ${P.prep?'on':''}" onclick="P.prep=!P.prep;savePrefs();render()"></button></div>
     <div class="toggle"><div><b>最後 3 秒每秒「滴」一聲</b><div class="sub small">3、2、1 各響一下，唔使望住個 mon</div></div><button class="switch ${P.tick?'on':''}" onclick="P.tick=!P.tick;savePrefs();render()"></button></div>
     <div class="field" style="margin-top:10px"><label class="label" style="margin-top:0">提示音音量</label><div class="row"><select style="flex:1" onchange="P.vol=+this.value;savePrefs()">${volOpts.map(([v,t])=>`<option value="${v}" ${Math.abs((+P.vol||1)-v)<1e-9?'selected':''}>${t}</option>`).join('')}</select><button class="secondary" style="width:auto;flex:0 0 auto;padding:11px 16px" onclick="unlockAudio();sound('test')">▶ 試聽</button></div>
     <div class="sub small mt">聽唔到？iPhone 側邊嘅<b>靜音掣</b>開咗（橙色）嘅話，網頁 app 嘅提示音係會完全靜音嘅，要撥返落去；仲有系統音量要較大。震動唔受影響。</div></div>
