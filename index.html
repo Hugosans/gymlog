@@ -20,9 +20,13 @@
   --safe-top:env(safe-area-inset-top);--safe-bottom:env(safe-area-inset-bottom);
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"PingFang HK","PingFang TC","Helvetica Neue",Arial,sans-serif;font-size:16px;-webkit-text-size-adjust:100%}
-body{overscroll-behavior-y:none}
-#app{max-width:560px;margin:0 auto;min-height:100vh;padding:calc(var(--safe-top) + 12px) max(16px,env(safe-area-inset-right)) calc(var(--safe-bottom) + 110px) max(16px,env(safe-area-inset-left))}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"PingFang HK","PingFang TC","Helvetica Neue",Arial,sans-serif;font-size:16px;-webkit-text-size-adjust:100%}
+body{overscroll-behavior:none}
+#app{display:flex;flex-direction:column;height:100%;height:var(--app-h,100dvh);overflow:hidden;width:100%;max-width:560px;margin:0 auto}
+#scrollArea{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;padding:calc(var(--safe-top) + 12px) max(16px,env(safe-area-inset-right)) 24px max(16px,env(safe-area-inset-left))}
+#scrollArea.no-bottom{padding-bottom:calc(var(--safe-bottom) + 28px)}
+#bottomSlot{flex:0 0 auto;width:100%;background:var(--bg);position:relative;z-index:5}
+#bottomSlot:empty{display:none}
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;padding:0;text-align:inherit;touch-action:manipulation}
 .vh{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
 input,select,textarea{font:inherit;font-size:16px;color:var(--text);background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%}
@@ -61,7 +65,7 @@ h2{font-weight:700;margin:20px 4px 8px;color:var(--muted);letter-spacing:.5px;fo
 .secondary{display:flex;align-items:center;justify-content:center;width:100%;padding:13px;border-radius:14px;background:var(--card2);color:var(--text);font-weight:600;font-size:15px;text-align:center}
 .secondary:disabled{opacity:.4}
 .danger{color:var(--red)}
-.bottom{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(var(--safe-bottom) + 12px);background:linear-gradient(to top,var(--bg) 70%,transparent);max-width:560px;margin:0 auto;z-index:5}
+.bottom{position:static;padding:10px max(16px,env(safe-area-inset-right)) calc(var(--safe-bottom) + 12px) max(16px,env(safe-area-inset-left));background:var(--bg);border-top:1px solid rgba(255,255,255,.08);width:100%;margin:0}
 .bottom .row{gap:8px}
 .row>.primary,.row>.secondary{flex:1;width:auto}
 .skip{flex:0 0 auto;padding:16px 13px;border-radius:16px;background:var(--card2);font-weight:700;font-size:15px;color:var(--muted);white-space:nowrap}
@@ -328,7 +332,6 @@ body.flash2{animation:flash2 .7s ease 1}
 /* iPad／打橫：兩欄 */
 @media (min-width:800px){
   #app{max-width:1000px}
-  .bottom{max-width:1000px}
   .wgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
   .wcol2{margin-top:12px}
   .pgrid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px;align-items:start}
@@ -389,12 +392,12 @@ body.flash2{animation:flash2 .7s ease 1}
 </style>
 </head>
 <body>
-<div id="app"></div>
+<div id="app"><div id="scrollArea"></div><div id="bottomSlot"></div></div>
 <div id="modal" class="modal" onclick="closeModal(false)"></div>
 <div id="toast" class="toast"></div>
 <script>
 /* ====================== 常數 ====================== */
-const APP_VER='v7.6';
+const APP_VER='v7.7';
 const LS_PREFS='gymlog_prefs_v1';
 const LS='gymlog_v2', LS_SESSION='gymlog_session_v2', LS_SYNC='gymlog_sync_v1';
 const DAYS=['日','一','二','三','四','五','六'];
@@ -455,16 +458,22 @@ const DROP_BY=2;
 const PLATEAU_N=5, PLATEAU_DAYS=14;
 // 冇記實際次數時，7–10 估計差幾多下
 function missDefault(rpe,t){ return rpe===7?-1.5:rpe===8?-3.5:rpe===9?-t/2:rpe>=10?-Math.max(4,t*.4):0; }
+function effSets(n,ex){ const s=Math.max(1,parseInt(n)||(ex?ex.sets:4)||4); return ex&&ex.unilateral?Math.max(1,Math.round(s/2)):s; }
 function lrOf(l,ex){ const n=parseInt(l&&l.lr); return n>0?n:repsOfLog(l,ex); }
 function overOf(l,ex){ return (l&&l.lr>0)?l.lr-repsOfLog(l,ex):0; }
 function doneOf(l,ex){ const n=parseInt(l&&l.lr), t=repsOfLog(l,ex); if(n>0) return n; return Math.max(1,t+missDefault(l.rpe,t)); }
 // 估計極限次數：實際做到 + 餘力；7 = 借力先完成，就算做齊都當差 1 下
 function capOf(l,ex){ const t=repsOfLog(l,ex); let c=doneOf(l,ex)+(RPE_RIR[l.rpe]||0); if(l.rpe>=7) c=Math.min(c,t-1); return Math.max(1,c); }
+function avgDoneOf(l,ex){ const t=repsOfLog(l,ex), s=effSets(l&&l.sets,ex); return ((s-1)*t+doneOf(l,ex))/s; }
+function avgCapOf(l,ex){ const t=repsOfLog(l,ex), s=effSets(l&&l.sets,ex); return ((s-1)*t+capOf(l,ex))/s; }
+function compRateOf(l,ex){ return avgDoneOf(l,ex)/Math.max(1,repsOfLog(l,ex)); }
 function marginOf(l,ex){ return capOf(l,ex)-repsOfLog(l,ex); }
 const epley=(T,cap)=>T*(1+Math.min(cap,24)/30);
 const capAt=(E,T)=>T>0?30*(E/T-1):0;  // 某個總重預計極限次數
 function e1rm(l,ex){ ex=ex||S.ex[l.ex]; const eq=equipOf(l.eq); if(!ex||eq.kind==='body') return null;
   const T=totalKg(ex,eq,l.weight); if(!(T>0)) return null; return r2(epley(T,capOf(l,ex))); }
+function e1rmPlan(l,ex){ ex=ex||S.ex[l.ex]; const eq=equipOf(l.eq); if(!ex||eq.kind==='body') return null;
+  const T=totalKg(ex,eq,l.weight); if(!(T>0)) return null; return r2(epley(T,avgCapOf(l,ex))); }
 // 餘量 → 大約對應邊個難度
 function marginToRpe(m){ return m>=5?1:m>=3.5?2:m>=2.5?3:m>=1.5?4:m>=0.5?5:m>-0.5?6:m>-2.5?7:m>-4.5?8:9; }
 const PROG_LBL={weight:'加重量',auto:'先加次數，夠數再加重',reps:'只加次數'};
@@ -498,24 +507,39 @@ function planFrom(ex,eq,hist,now){
   let hard=0; for(const l of same){ if(M(l)<=-3) hard++; else break; }
   let miss=0; for(const l of same){ if(M(l)<0) miss++; else break; }
   const r0=l0.rpe, lPrev=same[1]||null, m0=M(l0), o0=overOf(l0,ex);
+  const s0=effSets(l0.sets,ex), avgDone0=avgDoneOf(l0,ex), rate0=compRateOf(l0,ex);
   const fm=x=>(Math.round(x*2)/2).toString();
   const instant=m0>=need+1?'big':(m0>=need&&lPrev&&m0-M(lPrev)>=DROP_BY)?'drop':null;
   res.streak=instant?C.upN:Math.min(easy,C.upN);
   const gap=now?Math.round((now-l0.ts)/86400000):0, l1=hist[same.length];
-  const heavierThanPrev=l1&&same.length===1&&(base.w>l1.weight+1e-9||(Math.abs(base.w-l1.weight)<1e-9&&base.reps>repsOfLog(l1,ex)));
+  const wUp=!!(l1&&same.length===1&&base.w>l1.weight+1e-9);
+  const rUp=!!(l1&&same.length===1&&Math.abs(base.w-l1.weight)<1e-9&&base.reps>repsOfLog(l1,ex));
   const legs=ex.cat==='legs', canW=eq.kind!=='body'&&eq.kind!=='missing';
   const T0=canW?totalKg(ex,eq,base.w):0;
-  const Eavg=arr=>{ const xs=arr.map(l=>e1rm(l,ex)).filter(x=>x!=null); return xs.length?xs.reduce((a,b)=>a+b,0)/xs.length:null; };
+  const Eavg=arr=>{ const xs=arr.map(l=>e1rmPlan(l,ex)).filter(x=>x!=null); return xs.length?xs.reduce((a,b)=>a+b,0)/xs.length:null; };
   // 計返「目標次數 + rir 下餘力」嘅重量變化 %
   const pctFor=(E,rir,lo,hi)=>{ if(!E||!(T0>0)) return null; const Tt=E/(1+Math.min(base.reps+rir,24)/30); return Math.max(lo,Math.min(hi,Tt/T0-1)); };
+  const avgRecal=Math.max(1,Math.min(base.reps-1,Math.round(avgDone0)));
   let act=null, E=null;
   if(gap>=42) act={t:'down',pct:-0.10,dr:-2,why:`${gap} 日冇練，先減約 10% 重新適應`};
-  else if(heavierThanPrev&&(r0>=8||m0<=-3)){ res.w=l1.weight; res.reps=repsOfLog(l1,ex); res.dir=-1; res.why=`啱啱加完就差 ${fm(-m0)} 下，跳得太多，返返上次再儲力`; return res; }
+  else if(wUp&&(r0>=9||rate0<0.85)){
+    res.w=l1.weight; res.reps=repsOfLog(l1,ex); res.dir=-1;
+    res.why=`啱啱加重完成率只得 ${Math.round(rate0*100)}%（尾組差 ${fm(-m0)} 下），先返返上次再儲力`; return res;
+  }
+  else if(rUp&&(r0>=9||rate0<0.85||(m0<=-4&&avgRecal<base.reps))){
+    const floorR=Math.max(repsOfLog(l1,ex),avgRecal);
+    res.reps=Math.min(base.reps-1,floorR); res.dir=-1;
+    res.why=`啱啱升次數後尾組跌咗 ${fm(-m0)} 下，按全組平均（${fm(avgDone0)} 下）校準去 ${res.reps} 下`; return res;
+  }
+  else if(mode==='reps'&&m0<=-5&&avgRecal<=base.reps-2){
+    res.reps=avgRecal; res.dir=-1;
+    res.why=`尾組跌咗 ${fm(-m0)} 下，按全組平均（${fm(avgDone0)} 下）校準去 ${res.reps} 下`; return res;
+  }
   else if(r0>=10||hard>=2||miss>=3){
     const src=r0>=10?[l0]:same.slice(0,Math.max(2,Math.min(miss,3))); E=Eavg(src);
     const tgt=r0>=10||hard>=3?2:1, p=pctFor(E,tgt,-0.12,-0.03);
     const why=r0>=10?'力竭、幾組都跌次數':hard>=2?`連續 ${hard} 次差 3 下或以上`:`連續 ${miss} 次做唔齊 ${base.reps} 下`;
-    act={t:'down',pct:p!=null?p:(r0>=10?-0.075:-0.05),dr:hard>=2||r0>=10?-2:-1,why:why+`，減重（目標做齊 ${base.reps} 下仲有 ${tgt} 下餘力，一次最多減 12%）`};
+    act={t:'down',pct:p!=null?p:(r0>=10?-0.075:-0.05),dr:hard>=2||r0>=10?-2:-1,recalR:avgRecal,why:why+(mode==='reps'?`，按全組平均（${fm(avgDone0)} 下）微調`:`，減重（目標做齊 ${base.reps} 下仲有 ${tgt} 下餘力，一次最多減 12%）`)};
   }
   else if(instant||easy>=C.upN){
     if(gap>=21){ res.why=`${gap} 日冇練，先維持多一次`; return res; }
@@ -525,16 +549,16 @@ function planFrom(ex,eq,hist,now){
     const why=instant==='big'?(o0>0?`最後一組做咗 ${lrOf(l0,ex)} 下（目標 ${base.reps}）${RPE_RIR[r0]?'仲有 '+RPE_RIR[r0]+' 下餘力':''}，估計極限 ${fm(capOf(l0,ex))} 下`:`難度 ${r0}（${RPE[r0].t}）仲有 ${RPE_RIR[r0]} 下餘力`)+'，即刻加'
       :instant==='drop'?`由上次${M(lPrev)<0?'做唔齊':'冇餘力'}（${lPrev.rpe}）進步到仲有 ${fm(m0)} 下餘力（${r0}），即刻加`
       :`連續 ${C.upN} 次都仲有 ${need} 下餘力，加`;
-    act={t:'up',pct:p!=null?p:Math.min(legs?.10:.075,Math.max(.5,mAvg)*(legs?.035:.02)),dr:mAvg>=3?2:1,why};
-    act.capR=Math.min(...src.map(l=>capOf(l,ex)));
+    act={t:'up',pct:p!=null?p:Math.min(legs?.10:.075,Math.max(.5,mAvg)*(legs?.035:.02)),dr:1,why,
+      capR:Math.min(...src.map(l=>capOf(l,ex))), avgCap:Math.min(...src.map(l=>avgCapOf(l,ex)))};
   } else if(mode==='auto'&&base.reps>repsMaxOf(ex)&&m0>=0){
     // 次數已經超過範圍（例如舊範圍 12–15 改咗做 8–12）：做得齊就直接加重，次數返返範圍下限
     if(gap>=21){ res.why=`${gap} 日冇練，先維持多一次`; return res; }
     E=Eavg([l0]); const p=pctFor(E,1,0.001,legs?.10:.075);
-    act={t:'up',pct:p!=null?p:(legs?.05:.035),dr:1,why:`次數 ${base.reps} 下已經超過範圍（${ex.reps}–${repsMaxOf(ex)} 下）`,capR:capOf(l0,ex)};
+    act={t:'up',pct:p!=null?p:(legs?.05:.035),dr:1,why:`次數 ${base.reps} 下已經超過範圍（${ex.reps}–${repsMaxOf(ex)} 下）`,capR:capOf(l0,ex),avgCap:avgCapOf(l0,ex)};
   } else {
     res.why=o0<0&&miss===0?`上次最後一組只做咗 ${lrOf(l0,ex)} 下（目標 ${base.reps}），做齊先開始計`
-      :miss>0?`${r0===7&&doneOf(l0,ex)>=base.reps?'要借力先做齊':'做唔齊'} ${base.reps} 下（估計差 ${fm(-m0)} 下），維持到做齊先${miss>=2?`；再差多一次就建議減`:''}`
+      :miss>0?`${r0===7&&doneOf(l0,ex)>=base.reps?'要借力先做齊':'做唔齊'} ${base.reps} 下（估計差 ${fm(-m0)} 下，全組完成率 ${Math.round(rate0*100)}%），先維持適應${miss>=2?'；再差多一次就建議調整':''}`
       :m0>=need?`仲有 ${need} 下餘力 ${easy}/${C.upN} 次，再連續 ${C.upN-easy} 次先加（餘力 ${need+1} 下或以上會即刻加）`
       :`做齊但冇餘力（${RPE[r0].t}），維持；做到仲有 ${need} 下餘力就開始計`;
     const real=same.filter(l=>!l.seed);
@@ -545,31 +569,35 @@ function planFrom(ex,eq,hist,now){
   // 執行加／減
   const rMin=ex.reps, rMax=repsMaxOf(ex);
   const predM=(w,reps)=>E&&canW?capAt(E,totalKg(ex,eq,w))-reps:null;   // 預計餘量
-  // up 而且 strict：預計加完差多過 jumpTol 下 → 唔加重量，交返俾加次數
   const doW=strict=>{ const t=loadStep(ex,eq,base.w,act.pct); if(Math.abs(t-base.w)<1e-9) return false;
     if(act.t==='up'&&strict&&C.jumpTol<50){ const pm=predM(t,base.reps); if(pm!=null&&pm<-C.jumpTol-1e-9){ res.bigJump={w:t,pm}; return false; } }
     res.w=t; return true; };
   const doR=(lo,hi,t0)=>{ const t=Math.max(lo,Math.min(hi,t0!=null?t0:base.reps+act.dr)); if(t===base.reps) return false; res.reps=t; return true; };
-  // 加次數：唔再淨係 +1／+2，按估計極限直接跳（例如目標 40、最後一組做到 60 → 下次約 59）
-  const keep=Math.max(1,need), tgtR=act.t==='up'&&act.capR!=null?Math.max(base.reps+act.dr,Math.floor(act.capR-keep)):null;
-  const capTxt=t=>tgtR!=null&&t>base.reps+act.dr?`（直接加到 ${t} 下，留 ${keep} 下餘力）`:'';
+  const greedy=act.t==='up'&&mode==='auto'&&m0>=s0;
+  const tgtReps=act.t==='up'&&act.avgCap!=null?Math.max(base.reps+1,Math.round(act.avgCap)):null;
+  const tgtAuto=act.t==='up'&&act.avgCap!=null?Math.max(base.reps+1,Math.round(act.avgCap)+(greedy?1:0)):null;
   let ok=false;
   if(act.t==='up'){
-    if(mode==='reps'){ ok=doR(1,200,tgtR); if(ok) act.why+=capTxt(res.reps); }
+    if(mode==='reps'){ ok=doR(1,200,tgtReps); if(ok&&act.avgCap!=null) act.why+=`（全組平均 ${fm(act.avgCap)} 下 → ${res.reps} 下）`; }
     else if(mode==='auto'){
-      const capHigh=act.capR!=null&&act.capR>=rMax+keep+1;   // 去到上限仲多做到 2 下（預設）→ 直接加重
-      if(base.reps<rMax&&!capHigh){ ok=doR(1,rMax,tgtR); if(ok) act.why+=capTxt(res.reps); }
-      else if(canW&&doW(false)){ res.reps=rMin; ok=true; act.why+=base.reps>rMax?`，加重、次數返返 ${rMin} 下`:base.reps>=rMax?`，次數去到 ${rMax} 下仲有餘力，加重再由 ${rMin} 下做起`:`，估計做到 ${rMax} 下都仲有 ${keep+1} 下餘力，直接加重再由 ${rMin} 下做起`; }
-      else { ok=doR(1,200,tgtR); if(ok) act.why+='（已經最重，改加次數）'; } }
+      const capHigh=act.avgCap!=null&&act.avgCap>=rMax;
+      if(base.reps<rMax&&!capHigh){
+        ok=doR(1,rMax,tgtAuto);
+        if(ok) act.why+=greedy&&res.reps>Math.round(act.avgCap)?`（全組平均 ${fm(act.avgCap)} 下，進取升去 ${res.reps} 下，下次尾組如爭 1–2 下會先維持）`:`（全組平均 ${fm(act.avgCap)} 下 → ${res.reps} 下）`;
+      } else if(canW&&doW(false)){
+        res.reps=rMin; ok=true;
+        act.why+=base.reps>rMax?`，加重、次數返返 ${rMin} 下`:base.reps>=rMax?`，次數去到 ${rMax} 下仲有餘力，加重再由 ${rMin} 下做起`:`，全組平均已經去到 ${rMax} 下，直接加重再由 ${rMin} 下做起`;
+      } else { ok=doR(1,200,tgtReps); if(ok) act.why+='（已經最重，改加次數）'; }
+    }
     else { ok=canW&&doW(false);   // 加重量模式：只加重量，次數唔變
-      if(!ok){ ok=doR(1,200); if(ok) act.why+='（已經最重，改加次數）'; } }
+      if(!ok){ ok=doR(1,200,tgtReps); if(ok) act.why+='（已經最重，改加次數）'; } }
   } else {
-    if(mode==='reps') ok=doR(1,200);
-    else if(mode==='auto'){ ok=base.reps>rMin?doR(rMin,200):false; if(!ok) ok=canW&&doW(false); if(!ok) ok=doR(1,200); }
-    else { ok=canW&&doW(false); if(!ok) ok=doR(1,200); }
+    if(mode==='reps') ok=doR(1,200,act.recalR);
+    else if(mode==='auto'){ ok=base.reps>rMin?doR(rMin,200,act.recalR):false; if(!ok) ok=canW&&doW(false); if(!ok) ok=doR(1,200,act.recalR); }
+    else { ok=canW&&doW(false); if(!ok) ok=doR(1,200,act.recalR); }
   }
   res.dir=ok?(act.t==='up'?1:-1):0; res.why=ok?act.why:(act.t==='up'?'已經去到最重／最多次':'已經去到最輕');
-  if(ok){ const pm=predM(res.w,res.reps); if(pm!=null){ res.pred={cap:Math.round(res.reps+pm),rpe:marginToRpe(pm)}; res.why+=`。預計：做到 ${res.reps} 下大約難度 ${res.pred.rpe}（極限約 ${res.pred.cap} 下）`; } }
+  if(ok){ const pm=predM(res.w,res.reps); if(pm!=null){ res.pred={cap:Math.round(res.reps+pm),rpe:marginToRpe(pm)}; res.why+=`。預計：做到 ${res.reps} 下大約難度 ${res.pred.rpe}（全組平均極限約 ${res.pred.cap} 下）`; } }
   return res;
 }
 // 建議嘅文字：例如「+2.5kg → 32.5kg」「+1 下 → 13 下」
@@ -773,9 +801,34 @@ if(!P.autoLastMigrated){ if(storedPrefs.autoLast===30) P.autoLast=180; P.autoLas
 let V={view:'home'};
 const OPEN=new Set(); // 可摺疊卡片而家展開緊嘅 id
 function toggleCollap(id){ const el=document.getElementById(id); if(!el) return; el.classList.toggle('open'); if(el.classList.contains('open')){ OPEN.add(id); OPEN.delete(id+':closed'); } else { OPEN.delete(id); OPEN.add(id+':closed'); } }
+let _lastView='';
+function blurActive(){ const a=document.activeElement; if(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) a.blur(); }
+function syncViewport(){
+  const vv=window.visualViewport;
+  const active=document.activeElement&&/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+  if(vv&&active&&vv.height>120&&vv.height<window.innerHeight-60){
+    document.documentElement.style.setProperty('--app-h',Math.round(vv.height)+'px');
+  } else {
+    document.documentElement.style.removeProperty('--app-h');
+  }
+  if(window.scrollY||window.scrollX) window.scrollTo(0,0);
+}
+if(window.visualViewport){
+  window.visualViewport.addEventListener('resize',syncViewport);
+  window.visualViewport.addEventListener('scroll',()=>{ if(window.scrollY||window.scrollX) window.scrollTo(0,0); });
+}
+window.addEventListener('resize',syncViewport);
+window.addEventListener('orientationchange',()=>setTimeout(syncViewport,150));
+document.addEventListener('focusout',()=>setTimeout(syncViewport,60));
+syncViewport();
+
 function go(view,extra){
+  blurActive();
   if(V.view==='summary'&&view!=='summary') document.querySelectorAll('.confetti,.rocket,.puff').forEach(e=>e.remove());
-  V=Object.assign({view},extra||{});window.scrollTo(0,0);render();
+  V=Object.assign({view},extra||{});
+  const sa=$('#scrollArea'); if(sa) sa.scrollTop=0;
+  _lastView='';
+  window.scrollTo(0,0); render();
 }
 
 /* ====================== 彈出視窗 ====================== */
@@ -801,7 +854,20 @@ const ICON={
 const SPACER='<div style="width:40px;flex:0 0 auto"></div>';
 function render(){
   const map={home:renderHome,workout:renderWorkout,prep:renderPrep,break:renderBreak,extras:renderExtras,summary:renderSummary,progress:renderProgress,edit:renderEdit,exform:renderExForm,pick:renderPick,eqform:renderEqForm};
-  $('#app').innerHTML=(map[V.view]||renderHome)();
+  const sa=$('#scrollArea'), bs=$('#bottomSlot');
+  const keepScroll=sa&&V.view===_lastView?sa.scrollTop:0;
+  _lastView=V.view;
+  if(sa&&bs){
+    sa.innerHTML=(map[V.view]||renderHome)();
+    bs.innerHTML='';
+    const b=sa.querySelector('.bottom');
+    if(b) bs.appendChild(b);
+    sa.classList.toggle('no-bottom',!b);
+    sa.scrollTop=keepScroll;
+  } else {
+    $('#app').innerHTML=(map[V.view]||renderHome)();
+  }
+  syncViewport();
   keepAwake(wakeWanted());
   if(V.view==='exform') exFormEqHint();
   if(V.view==='eqform'&&V._keepName!=null){const n=$('#q_name');if(n)n.value=V._keepName;}
@@ -892,9 +958,11 @@ function undoSug(){ const st=W&&W.step, ex=st&&S.ex[st.ex]; if(!ex||!st.eq) retu
 function toggleAddon(i){const st=W.step;const eq=equipOf(st.eq);const p=stackParts(eq,st.weight);const a=eq.addons[i].w;setW(p.mask&(1<<i)?st.weight-a:st.weight+a);}
 function adjPlate(w,dir){const st=W.step;const t=r2(st.weight+w*dir);if(achievable(equipOf(st.eq)).some(v=>Math.abs(v-t)<1e-9))setW(t);}
 function setRpe(r){
+  blurActive();
   const st=W.step; st.rpe=st.rpe===r?null:r; saveSession();
   const ex=S.ex[st.ex]; const d=$('#rpeDyn'); if(d) d.innerHTML=rpeDynHTML(ex,equipOf(st.eq),st,logsFor(ex.id,st.eq));
   const bb=$('#bottomBar'); if(bb) bb.innerHTML=workoutBottomInner(); paintTimer();
+  setTimeout(syncViewport,60);
 }
 function setNote(v){ if(W&&W.step){W.step.note=v;saveSession();} }
 function adjLr(d){ const st=W&&W.step; if(!st) return; const ex=S.ex[st.ex], r=st.reps||ex.reps;
@@ -998,7 +1066,16 @@ function finishSet(auto){
   if(st.sets>=ex.sets) allSetsDone(auto?'最後一組已自動當完成 ✓ 揀返難度 👇':'全部組數完成！揀返難度 👇');
 }
 function allSetsDone(msg){ toast(msg); setTimeout(scrollRpe,450); }
-function scrollRpe(){ const r=$('#rpeCard'); if(!r) return; r.scrollIntoView({behavior:'smooth',block:'center'}); r.classList.remove('pulse'); void r.offsetWidth; r.classList.add('pulse'); }
+function scrollRpe(){
+  const r=$('#rpeCard'), sa=$('#scrollArea'); if(!r) return;
+  if(sa){
+    const sr=sa.getBoundingClientRect(), rr=r.getBoundingClientRect();
+    const top=sa.scrollTop+(rr.top-sr.top)-(sa.clientHeight-rr.height)/2;
+    sa.scrollTo({top:Math.max(0,top),behavior:'smooth'});
+  } else r.scrollIntoView({behavior:'smooth',block:'center'});
+  if(window.scrollY) window.scrollTo(0,0);
+  r.classList.remove('pulse'); void r.offsetWidth; r.classList.add('pulse');
+}
 function tapSet(i){
   const st=W.step, ex=S.ex[st.ex]; if(!ex||!st.eq||Date.now()<flyUntil) return; unlockAudio();
   if(i<st.sets){ st.sets=i; st.doing=false; st.early=false; clearRest(); saveSession(); refreshParts(); toast(`已撤回，返到第 ${i+1} 組`); return; }
@@ -1409,6 +1486,7 @@ function skipChoice(k){
   toast('已跳過（冇記錄）'); advance();
 }
 function nextExercise(){
+  blurActive();
   const st=W.step; const ex=S.ex[st.ex];
   if(!st.eq){toast('請先揀器材');return;}
   if(!setsComplete(st,ex)){earlyFinish();return;}
@@ -1453,7 +1531,7 @@ function weightUI(ex,eq,w){
 function rpeDynHTML(ex,eq,st,ls){
   let desc=`<div class="d" style="margin-top:10px">最後一組做完，仲可以再做幾多下？</div>`;
   if(st.rpe){
-    const R=RPE[st.rpe]; const fake={weight:st.weight,reps:st.reps||ex.reps,lr:st.lr>0?st.lr:undefined,rpe:st.rpe,ts:Date.now()};
+    const R=RPE[st.rpe]; const fake={weight:st.weight,reps:st.reps||ex.reps,sets:st.sets||ex.sets,lr:st.lr>0?st.lr:undefined,rpe:st.rpe,ts:Date.now()};
     const sg=planFrom(ex,eq,[fake].concat(ls),null); const chg=sg.dir?sugChange(ex,eq,sg):'';
     const nxt=sg.dir>0?`下次建議加：${chg}`:sg.dir<0?`下次建議減：${chg}`:'下次：維持';
     desc=`<div class="t" style="color:${colorOf(st.rpe)}">${st.rpe}　${R.t} <span class="code">${R.r}</span></div><div class="next" style="color:${sg.dir>0?'var(--green)':sg.dir<0?'var(--red)':'var(--text)'}">${nxt}</div>`;
@@ -1485,7 +1563,7 @@ function renderWorkout(){
     <div class="title small">${W.idx+1} / ${W.queue.length}${W.extraMode?' · 加操':''}${CLOCK()}</div>
     <button class="icon-btn" onclick="go('exform',{id:'${ex.id}',from:'workout'})">${ICON.edit}</button></div>
     <div class="progress-line"><i style="width:${pct}%"></i></div>
-    <h1 style="font-size:26px">${esc(ex.name)}</h1><div class="sub">${ex.en?esc(ex.en)+' · ':''}${CATS[ex.cat]||''} · ${ex.sets}×${st.reps||ex.reps} · 休息 ${fmtRest(ex.rest)}</div>`;
+    <h1 style="font-size:26px">${esc(ex.name)}</h1><div class="sub">${ex.en?esc(ex.en)+' · ':''}${CATS[ex.cat]||''} · ${ex.sets}×${st.reps||ex.reps}${ex.unilateral?`（每邊 ${effSets(ex.sets,ex)} 組）`:''} · 休息 ${fmtRest(ex.rest)}</div>`;
   if(st.reps==null) st.reps=st.eq?suggest(ex,st.eq).base.reps:ex.reps;
   const bottom=`<div class="bottom" id="bottomBar">${workoutBottomInner()}</div>`;
   if(!st.eq){
@@ -1769,9 +1847,9 @@ function renderProgress(){ return V.exId&&S.ex[V.exId]?renderProgressDetail():re
 function volumeCardHTML(){
   const ws=weekStartDate(new Date()), ps=new Date(ws); ps.setDate(ws.getDate()-7);
   const d0=dstr(ws), p0=dstr(ps), cur={}, prev={}, plan={};
-  S.logs.forEach(l=>{ if(l.seed) return; const e=S.ex[l.ex]; if(!e) return; const n=+l.sets||0;
+  S.logs.forEach(l=>{ if(l.seed) return; const e=S.ex[l.ex]; if(!e) return; const raw=+l.sets||0, n=raw?effSets(raw,e):0;
     if(l.date>=d0) cur[e.cat]=(cur[e.cat]||0)+n; else if(l.date>=p0) prev[e.cat]=(prev[e.cat]||0)+n; });
-  DAY_ORDER.forEach(k=>{ const sc=S.schedule[k]; if(!sc) return; sc.main.forEach(id=>{ const e=S.ex[id]; if(e) plan[e.cat]=(plan[e.cat]||0)+(+e.sets||0); }); });
+  DAY_ORDER.forEach(k=>{ const sc=S.schedule[k]; if(!sc) return; sc.main.forEach(id=>{ const e=S.ex[id]; if(e) plan[e.cat]=(plan[e.cat]||0)+effSets(e.sets,e); }); });
   const cats=Object.keys(CATS).filter(c=>c!=='other'&&(cur[c]||prev[c]||plan[c]));
   if(!cats.length) return '';
   const MAX=24, pct=n=>Math.min(100,n/MAX*100);
@@ -1997,6 +2075,7 @@ function renderExForm(){
     <div class="field"><label class="label">部位分類</label><select id="f_cat">${Object.keys(CATS).map(k=>`<option value="${k}" ${k===e.cat?'selected':''}>${CATS[k]}</option>`).join('')}</select></div>
     <div class="three"><div><label class="label">組數</label><input id="f_sets" type="number" inputmode="numeric" value="${e.sets}"></div><div><label class="label">次數</label><input id="f_reps" type="number" inputmode="numeric" value="${e.reps}"></div><div><label class="label">休息 (秒)</label><input id="f_rest" type="number" inputmode="numeric" value="${e.rest}"></div></div>
     <div class="sub small mt">參考：一般 60s、複合動作（下拉／划船／臥推／深蹲）120s、腹部 30s</div>
+    <div class="toggle mt"><div><b>單邊輪流做（左右分開計組）</b><div class="sub small">例如二頭彎舉／鎚式做 8 組（每邊 4 組）：訓練時照舊撳 8 組，但升級建議同每週部位組數會自動 ÷2 計每邊組數</div></div><button class="switch ${e.unilateral?'on':''}" id="f_uni" onclick="this.classList.toggle('on')"></button></div>
     <div class="field"><label class="label">倒數剩幾多秒開始提示（秒）</label><input id="f_warn" type="number" inputmode="numeric" value="${warnOf(e)}"><div class="sub small mt">預設 10 秒。要上槓、調座椅之類需要多啲時間準備嘅動作可以改長啲（3–120）。組間休息、動作之間休息同訓練前準備都用呢個。</div></div>
    </div>
    <div class="card collap ${isNew||OPEN.has('progCard')?'open':''}" id="progCard">
@@ -2054,7 +2133,7 @@ function exFormEqHint(){
   const ps=$('#perSideRow'); if(ps) ps.style.display=ids.some(id=>equipOf(id).kind==='stack')?'':'none';
   const k=(document.querySelector('#f_prog button.on')||{}).dataset; const pk=k&&k.k||'weight';
   const allBody=ids.length&&ids.every(id=>equipOf(id).kind==='body');
-  const ph=$('#progHelp'); if(ph) ph.innerHTML=allBody?'徒手：一律<b>加次數</b>（冇得加重量）。':pk==='weight'?'達標就只建議加重量，次數唔變。':pk==='reps'?'達標就建議加次數（按最後一組實際做到嘅極限直接跳），重量唔變。':'先加次數（按你做到嘅極限直接跳），去到「次數上限」仲多做到 2 下就加重量，然後次數返返由「次數」做起（雙重進階，增肌建議 8–12）。';
+  const ph=$('#progHelp'); if(ph) ph.innerHTML=allBody?'徒手：一律<b>加次數</b>（按全組平均推進，冇得加重量）。':pk==='weight'?'達標就只建議加重量，次數唔變。':pk==='reps'?'達標就按全組平均次數升級，重量唔變。':'先按全組平均加次數（尾組超額夠多會進取多升 1 下，下次爭 1–2 下先維持），去到「次數上限」仲有餘力就加重量，次數返返由「次數」做起（雙重進階，增肌建議 8–12）。';
   const rr=$('#rmaxRow'); if(rr) rr.style.display=pk==='auto'&&!allBody?'':'none';
   const sm=$('#progSum'); if(sm){ const rm=$('#f_rmax'); sm.textContent=allBody?'加次數（徒手）':pk==='weight'?'加重量，次數唔變':pk==='reps'?'加次數，重量唔變':`先加次數，去到 ${rm&&rm.value?rm.value:'上限'} 下先加重`; }
 }
@@ -2068,7 +2147,7 @@ function saveForm(){
   const ask=$('#f_ask').classList.contains('on')&&variants.length>1;
   let def=$('#f_def').value; if(!variants.some(v=>v.eq===def)) def=variants[0].eq;
   S.ex[id]=Object.assign(S.ex[id]||{id},{id,name,en:$('#f_en').value.trim(),cat:$('#f_cat').value,sets:Math.min(20,Math.max(1,parseInt($('#f_sets').value)||4)),reps:Math.min(200,Math.max(1,parseInt($('#f_reps').value)||12)),rest:Math.min(900,Math.max(0,isNaN(parseInt($('#f_rest').value))?60:parseInt($('#f_rest').value))),
-    perSide:$('#f_perSide').classList.contains('on'),variants,ask,defaultEq:ask?null:def,notes:$('#f_notes').value,mt:Date.now(),
+    perSide:$('#f_perSide').classList.contains('on'),unilateral:!!($('#f_uni')&&$('#f_uni').classList.contains('on')),variants,ask,defaultEq:ask?null:def,notes:$('#f_notes').value,mt:Date.now(),
     prog:((document.querySelector('#f_prog button.on')||{}).dataset||{}).k||'weight',
     warn:Math.min(120,Math.max(3,parseInt($('#f_warn').value)||10))});
   { const e2=S.ex[id], m=parseInt($('#f_rmax').value); e2.repsMax=m>e2.reps?Math.min(200,m):e2.reps+3; }
@@ -2363,7 +2442,11 @@ async function keepAwake(on){
 try{ navigator.storage&&navigator.storage.persist&&navigator.storage.persist(); }catch(e){}
 let _rz=null; window.addEventListener('resize',()=>{clearTimeout(_rz);_rz=setTimeout(()=>{if(V.view==='progress'&&V.exId&&!drag)render();},200);});
 /* 離線：喺 gym 冇網都開到 */
-if('serviceWorker' in navigator && (location.protocol==='https:'||location.hostname==='localhost')){ window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{})); }
+if('serviceWorker' in navigator && (location.protocol==='https:'||location.hostname==='localhost')){
+  const hadCtrl=!!navigator.serviceWorker.controller; let _swReload=false;
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{ if(hadCtrl&&!_swReload){ _swReload=true; location.reload(); } });
+  window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').then(r=>r.update()).catch(()=>{}));
+}
 window.addEventListener('online',()=>syncNow(false));
 
 render();
